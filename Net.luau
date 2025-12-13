@@ -10,85 +10,75 @@ Description:
 A singleton network manager for Roblox that automatically creates and caches 
 RemoteEvents and RemoteFunctions in ReplicatedStorage. Provides a simple API 
 to connect events, handle functions, and invoke client functions.
+]]
 
-Usage:
-local Net = require(path_to_module)
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-Net:Connect("PlayerJoined", function(player)
-    print(player.Name .. " joined!")
-end)
+local Net = {}
+local Handlers = {}
 
-Net:Handle("GetData", function(player)
-    return {score = 100}
-end)
-
-local result = Net:Invoke("GetData")
---]]
-
-export type RemoteEventTable = { [string]: RemoteEvent }
-export type RemoteFunctionTable = { [string]: RemoteFunction }
-
-local Net: {
-    RemoteEvents: RemoteEventTable,
-    RemoteFunctions: RemoteFunctionTable,
-    RemoteEvent: (self: any, name: string) -> RemoteEvent,
-    RemoteFunction: (self: any, name: string) -> RemoteFunction,
-    Connect: (self: any, name: string, fn: (...any) -> ()) -> RBXScriptConnection,
-    Invoke: (self: any, name: string, ...any) -> any,
-    Handle: (self: any, name: string, fn: (...any) -> any) -> (),
-    [string]: any
-} = {
-    RemoteEvents = {},
-    RemoteFunctions = {}
-}
-
-local function checkPath(folderName: string): Folder
-    local folder = game:GetService("ReplicatedStorage"):FindFirstChild(folderName)
-    if not folder then
-        folder = Instance.new("Folder")
-        folder.Name = folderName
-        folder.Parent = game:GetService("ReplicatedStorage")
+local RemoteFolder = ReplicatedStorage:FindFirstChild("NetRemotes")
+if not RemoteFolder then
+    RemoteFolder = Instance.new("Folder")
+    RemoteFolder.Name = "NetRemotes"
+    RemoteFolder.Parent = ReplicatedStorage
+    
+    if RunService:IsServer() then
+        Instance.new("RemoteEvent", RemoteFolder).Name = "Event"
+        Instance.new("RemoteFunction", RemoteFolder).Name = "Function"
     end
-    return folder :: Folder
 end
 
-function Net:RemoteEvent(name: string): RemoteEvent
-    if self.RemoteEvents[name] then
-        return self.RemoteEvents[name]
+local Event = RemoteFolder:WaitForChild("Event")
+local Func = RemoteFolder:WaitForChild("Function")
+
+if RunService:IsServer() then
+    
+    Event.OnServerEvent:Connect(function(player, id, ...)
+        if Handlers[id] then
+            Handlers[id](player, ...)
+        end
+    end)
+
+    Func.OnServerInvoke = function(player, id, ...)
+        if Handlers[id] then
+            return Handlers[id](player, ...)
+        end
+        return nil
     end
-    local folder = checkPath("Events")
-    local RemoteEvent = Instance.new("RemoteEvent")
-    RemoteEvent.Name = name
-    RemoteEvent.Parent = folder
-    self.RemoteEvents[name] = RemoteEvent
-    return RemoteEvent
-end
 
-function Net:RemoteFunction(name: string): RemoteFunction
-    if self.RemoteFunctions[name] then
-        return self.RemoteFunctions[name]
+    function Net:Listen(id, callback)
+        Handlers[id] = callback
     end
-    local folder = checkPath("Functions")
-    local RemoteFunction = Instance.new("RemoteFunction")
-    RemoteFunction.Name = name
-    RemoteFunction.Parent = folder
-    self.RemoteFunctions[name] = RemoteFunction
-    return RemoteFunction
-end
 
-function Net:Connect(name: string, fn: (...any) -> ()): RBXScriptConnection
-    local RemoteEvent = self:RemoteEvent(name)
-    return RemoteEvent.OnServerEvent:Connect(fn)
-end
+    function Net:FireClient(player, id, ...)
+        Event:FireClient(player, id, ...)
+    end
 
-function Net:Invoke(name: string, ...: any): any
-    local RemoteFunction = self:RemoteFunction(name)
-    return RemoteFunction:InvokeClient(...)
-end
+    function Net:FireAll(id, ...)
+        Event:FireAllClients(id, ...)
+    end
 
-function Net:Handle(name: string, fn: (...any) -> any)
-    local RemoteFunction = self:RemoteFunction(name)
-    RemoteFunction.OnServerInvoke = fn
+else
+    
+    Event.OnClientEvent:Connect(function(id, ...)
+        if Handlers[id] then
+            Handlers[id](...)
+        end
+    end)
+
+    function Net:Listen(id, callback)
+        Handlers[id] = callback
+    end
+
+    function Net:Fire(id, ...)
+        Event:FireServer(id, ...)
+    end
+
+    function Net:Invoke(id, ...)
+        return Func:InvokeServer(id, ...)
+    end
 end
 
 return Net
